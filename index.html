@@ -379,6 +379,27 @@ let state = {
 function save() { saveCurrentContainer(); saveSharedShows(); }
 
 // ── Backfill removal log entries missing cls/mfg/exNum/purchasedFrom ────────
+// ── Stamp existing cases/shells with a purchased date = their check-in date ──
+function migratePurchasedDates() {
+  let changed = false;
+  const day = ts => (ts||'').slice(0,10);
+  (state.data.cases||[]).forEach(c => {
+    if (c.purchasedDate) return;
+    const d = day(c.createdAt || c.addedAt);
+    if (d) { c.purchasedDate = d; changed = true; }
+  });
+  (state.data.shells||[]).forEach(s => {
+    if (s.purchasedDate) return;
+    const c = (state.data.cases||[]).find(x=>x.id===s.caseId);
+    const d = day(s.addedAt) || (c && c.purchasedDate) || '';
+    // If the case has a custom purchase date, its shells inherit it — don't override
+    if (c && c.purchasedDate && c.purchasedDate !== day(c.createdAt || c.addedAt)) return;
+    // shells that share the case's date just inherit it; only stamp ones that differ
+    if (d && (!c || c.purchasedDate !== d)) { s.purchasedDate = d; changed = true; }
+  });
+  if (changed) save();
+}
+
 function migrateRemovalLog() {
   let changed = false;
   (state.data.removalLog||[]).forEach(e => {
@@ -452,6 +473,10 @@ function statusBadge(status, map) {
 }
 function lbs(oz) { return (oz/16).toFixed(4); }
 // YYYY-MM-DD (or ISO) -> MM/DD/YYYY without timezone shifting
+function effPD(c, sh) {
+  if (!c && sh) c = (state.data.cases||[]).find(x=>x.id===sh.caseId);
+  return (sh&&sh.purchasedDate) || (c&&c.purchasedDate) || (sh&&sh.addedAt) || (c&&(c.createdAt||c.addedAt)) || '';
+}
 function pfCell(vendor, date) { const v = vendor ? String(vendor) : ''; const d = date ? fmtDateUS(date) : ''; if (!v && !d) return '—'; return (v || '') + (d ? (v ? '<br>' : '') + '<span style="font-size:9px;opacity:.85">' + d + '</span>' : ''); }
 function fmtDateUS(d) { if(!d) return '—'; const t=String(d).slice(0,10).split('-'); return t.length===3 ? t[1]+'/'+t[2]+'/'+t[0] : String(d); }
 
@@ -707,6 +732,7 @@ function autoMarkUsedByShowDate() {
 }
 
 function render() {
+  migratePurchasedDates();
   autoMarkUsedByShowDate();
   populateContainerSelector();
   updateMetrics();
@@ -773,9 +799,9 @@ function renderCasesTab() {
       ? `<div style="display:flex;flex-direction:column;gap:4px">
           <input class="edit-input" type="number" min="0" step="0.01" value="${esc(state.editingCase.caseCost||'')}" oninput="state.editingCase.caseCost=this.value;renderTab(state.tab)" onkeydown="editKeydown(event)" placeholder="Case cost $" style="width:90px"/>
           <input class="edit-input" value="${esc(state.editingCase.purchasedFrom||'')}" oninput="state.editingCase.purchasedFrom=this.value" onkeydown="editKeydown(event)" placeholder="Purchased from" style="width:120px;font-size:11px"/>
-          <input class="edit-input" type="date" title="Purchased date" value="${esc(state.editingCase.purchasedDate||'')}" oninput="state.editingCase.purchasedDate=this.value" onkeydown="editKeydown(event)" style="width:120px;font-size:11px"/>
+          <input class="edit-input" type="date" title="Purchased date (blank = check-in date)" value="${esc(state.editingCase.purchasedDate||'')}" oninput="state.editingCase.purchasedDate=this.value" onkeydown="editKeydown(event)" style="width:120px;font-size:11px"/>
          </div>`
-      : `<div style="font-family:var(--mono);font-size:12px"><div style="color:#e5e5e5">${caseCostStr}</div><div style="color:#555;font-size:10px">unit: ${unitCostStr}</div>${c.purchasedFrom?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif;margin-top:2px">from: ${esc(c.purchasedFrom)}</div>`:''}${c.purchasedDate?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif">bought: ${fmtDateUS(c.purchasedDate)}</div>`:''}</div>`;
+      : `<div style="font-family:var(--mono);font-size:12px"><div style="color:#e5e5e5">${caseCostStr}</div><div style="color:#555;font-size:10px">unit: ${unitCostStr}</div>${c.purchasedFrom?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif;margin-top:2px">from: ${esc(c.purchasedFrom)}</div>`:''}<div style="color:#60a5fa;font-size:10px;font-family:sans-serif">bought: ${fmtDateUS(effPD(c))}</div></div>`;
 
     const actionBtns = isEdit
       ? `<button class="btn-sm success" onclick="saveEditingCase()">Save</button><button class="btn-sm" onclick="cancelEditCase()">Cancel</button>`
@@ -807,7 +833,7 @@ function renderCasesTab() {
             <span>Used: <strong>${usedCount} shells</strong></span>
             ${totalAssigned>0?`<span>Show-assigned: <strong style="color:#60a5fa;font-family:var(--mono)">${totalAssigned} shells</strong></span>`:''}
             ${c.isChain?`<span style="background:#1a2e1f;color:#86efac;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;font-family:var(--mono)">CHAIN</span><span style="font-family:var(--mono);font-size:16px;font-weight:700;color:#fbbf24">${c.packingStr||`${c.chainCount}/${c.shellsPerChain}/${c.boxCount||1}`}</span><span style="font-size:11px;color:#888">${c.chainCount} chains · ${c.shellsPerChain} shells/fuse · ${c.boxCount||1} box = ${c.totalShells} shells total</span>`:c.isAssortment?`<span style="background:#1a2233;color:#60a5fa;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;font-family:var(--mono)">ASSORTMENT</span><span style="font-size:11px;color:#888">${c.shellSize||'same size'} shells · ${c.totalShells} total effects</span>`:''}
-            ${(()=>{const cc=c.caseCost!=null?c.caseCost:(c.price!=null?c.price:null);if(cc==null&&!c.purchasedFrom&&!c.purchasedDate)return '';const uc=cc!=null?(cc/c.totalShells).toFixed(2):null;return `${cc!=null?`<span>Case cost: <strong>$${parseFloat(cc).toFixed(2)}</strong></span><span>Unit cost: <strong>$${uc}</strong></span>`:''} ${c.purchasedFrom?`<span>Purchased from: <strong>${esc(c.purchasedFrom)}</strong></span>`:''} ${c.purchasedDate?`<span>Purchased: <strong>${fmtDateUS(c.purchasedDate)}</strong></span>`:''}`;})()}
+            ${(()=>{const cc=c.caseCost!=null?c.caseCost:(c.price!=null?c.price:null);const uc=cc!=null?(cc/c.totalShells).toFixed(2):null;return `${cc!=null?`<span>Case cost: <strong>$${parseFloat(cc).toFixed(2)}</strong></span><span>Unit cost: <strong>$${uc}</strong></span>`:''} ${c.purchasedFrom?`<span>Purchased from: <strong>${esc(c.purchasedFrom)}</strong></span>`:''} <span>Purchased: <strong>${fmtDateUS(effPD(c))}</strong></span>`;})()}
             <span>Type: <strong>${esc(c.productType||'Shell')}</strong></span>
             ${c.exNum?`<span>EX #: <strong style="font-family:var(--mono);color:var(--amber)">${esc(c.exNum)}</strong></span>`:''}
             <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -921,10 +947,10 @@ function renderShellDetail(el) {
       ? `<div style="display:flex;flex-direction:column;gap:4px">
           <input class="edit-input" value="${esc(state.editingShell.desc)}" oninput="state.editingShell.desc=this.value" onkeydown="shellEditKeydown(event)" placeholder="Description / lot" autofocus style="width:100%"/>
           <input class="edit-input" value="${esc(state.editingShell.purchasedFrom||'')}" oninput="state.editingShell.purchasedFrom=this.value" onkeydown="shellEditKeydown(event)" placeholder="Purchased from" style="width:100%;font-size:11px"/>
-          <input class="edit-input" type="date" title="Purchased date" value="${esc(state.editingShell.purchasedDate||'')}" oninput="state.editingShell.purchasedDate=this.value" onkeydown="shellEditKeydown(event)" style="width:100%;font-size:11px"/>
+          <input class="edit-input" type="date" title="Purchased date (blank = check-in date)" value="${esc(state.editingShell.purchasedDate||'')}" oninput="state.editingShell.purchasedDate=this.value" onkeydown="shellEditKeydown(event)" style="width:100%;font-size:11px"/>
           <input class="edit-input" value="${esc(state.editingShell.notes||'')}" oninput="state.editingShell.notes=this.value" onkeydown="shellEditKeydown(event)" placeholder="Notes" style="width:100%;font-size:11px"/>
          </div>`
-      : `<div><span class="editable-val" title="Click Edit to change" style="cursor:default">${esc(s.desc)}</span>${s.purchasedFrom?`<div style="font-size:10px;color:#60a5fa;margin-top:2px">from: ${esc(s.purchasedFrom)}</div>`:''}${s.purchasedDate?`<div style="font-size:10px;color:#60a5fa">bought: ${fmtDateUS(s.purchasedDate)}</div>`:''} ${s.notes?`<div style="font-size:10px;color:#fbbf24;margin-top:2px">📝 ${esc(s.notes)}</div>`:''}</div>`;
+      : `<div><span class="editable-val" title="Click Edit to change" style="cursor:default">${esc(s.desc)}</span>${s.purchasedFrom?`<div style="font-size:10px;color:#60a5fa;margin-top:2px">from: ${esc(s.purchasedFrom)}</div>`:''}<div style="font-size:10px;color:#60a5fa">bought: ${fmtDateUS(effPD(null,s))}</div> ${s.notes?`<div style="font-size:10px;color:#fbbf24;margin-top:2px">📝 ${esc(s.notes)}</div>`:''}</div>`;
     const newWCell = isEditS
       ? `<input class="edit-input" type="number" min=".0001" step=".0001" value="${esc(state.editingShell.newW)}" oninput="state.editingShell.newW=this.value" onkeydown="shellEditKeydown(event)" style="width:90px"/>`
       : `<span class="editable-val" onclick="startEditShell(${s.id})">${lbs(s.newW)}</span>`;
@@ -1308,7 +1334,7 @@ function renderAddTab() {
         </div>
         <div class="fld"><label>Case cost ($)</label><input type="number" min="0" step="0.01" placeholder="0.00" value="${esc(caseForm.caseCost)}" oninput="state.caseForm.caseCost=this.value"></div>
         <div class="fld"><label>Purchased from</label><input placeholder="e.g. Casabella Pyro" value="${esc(caseForm.purchasedFrom)}" oninput="state.caseForm.purchasedFrom=this.value"></div>
-        <div class="fld"><label>Purchased date</label><input type="date" value="${esc(caseForm.purchasedDate||'')}" oninput="state.caseForm.purchasedDate=this.value"></div>
+        <div class="fld"><label>Purchased date <span style="font-size:10px;color:#555;font-weight:400">(blank = check-in date)</span></label><input type="date" value="${esc(caseForm.purchasedDate||'')}" oninput="state.caseForm.purchasedDate=this.value"></div>
         <div class="fld"><label>Unit cost ($)</label><input type="text" readonly style="background:#0a0a0a;color:#888;cursor:default" value="${caseForm.caseCost&&caseForm.totalShells&&parseInt(caseForm.totalShells)>0?'$'+(parseFloat(caseForm.caseCost)/parseInt(caseForm.totalShells)).toFixed(2):'auto'}"></div>
       </div>
       <div class="form-grid" style="grid-template-columns:auto 1fr 1fr 1fr auto auto;align-items:flex-end;gap:12px;margin-top:8px">
@@ -1444,7 +1470,7 @@ function renderReportTab() {
         <td class="td-sub">${esc(s.desc)}</td>
         <td class="td-sub">${badge(c.cls)}</td>
         <td class="td-sub" style="font-size:11px;color:#888">${esc(c.mfg||'—')}</td>
-        <td class="td-sub" style="font-size:11px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), s.purchasedDate||c.purchasedDate)}</td>
+        <td class="td-sub" style="font-size:11px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), effPD(c,s))}</td>
         <td class="td-sub" style="font-family:var(--mono);font-size:11px;color:#fbbf24">${esc(c.exNum||'—')}</td>
         <td class="td-sub" style="font-size:11px;color:#aaa">${esc(c.productType||'Shell')}</td>
         <td class="td-sub" style="text-align:right;font-family:var(--mono)">${lbs(s.newW)}</td>
@@ -1472,7 +1498,7 @@ function renderReportTab() {
       <td style="font-weight:600">${esc(c.name)}</td>
       <td>${badge(c.cls)}</td>
       <td style="font-size:12px;color:#888">${esc(c.mfg||'—')}</td>
-      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), c.purchasedDate)}</td>
+      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), effPD(c))}</td>
       <td style="font-family:var(--mono);font-size:12px;color:#fbbf24">${esc(c.exNum||'—')}</td>
       <td style="font-size:12px;color:#aaa">${esc(c.productType||'Shell')}</td>
       <td style="text-align:right;font-family:var(--mono)">${lbs(c.newW)}</td>
@@ -1535,7 +1561,7 @@ function renderReportTab() {
       <td style="font-weight:600">${esc(c.name)}</td>
       <td>${badge(c.cls)}</td>
       <td style="font-size:12px;color:#888">${esc(c.mfg||'—')}</td>
-      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||s.purchasedFrom||''), c.purchasedDate||s.purchasedDate)}</td>
+      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||s.purchasedFrom||''), effPD(c,s))}</td>
       <td style="font-family:var(--mono);font-size:12px;color:#fbbf24">${esc(c.exNum||'—')}</td>
       <td style="font-size:12px;color:#aaa">${esc(c.productType||'Shell')}</td>
       <td style="text-align:right;font-family:var(--mono)">${lbs(c.newW)}</td>
@@ -2212,7 +2238,7 @@ function updateShellStatus(id, newStatus) {
 function startEditShell(id) {
   const s = state.data.shells.find(x=>x.id===id);
   if (!s) return;
-  state.editingShell = {id:s.id, newW:String((s.newW/16).toFixed(4)), desc:s.desc, purchasedFrom:s.purchasedFrom||'', purchasedDate: s.purchasedDate||null, purchasedDate:s.purchasedDate||'', notes:s.notes||''};
+  state.editingShell = {id:s.id, newW:String((s.newW/16).toFixed(4)), desc:s.desc, purchasedFrom:s.purchasedFrom||'', purchasedDate:s.purchasedDate||'', notes:s.notes||''};
   renderTab('cases');
 }
 function shellEditKeydown(e) {
@@ -2497,7 +2523,7 @@ function printReport(direction) {
           <td>${s.desc}</td>
           <td>${CLASS_LABELS[c.cls]||c.cls||'—'}</td>
           <td>${c.mfg||'—'}</td>
-          <td style="color:#60a5fa">${pfCell(c.purchasedFrom, s.purchasedDate||c.purchasedDate)}</td>
+          <td style="color:#60a5fa">${pfCell(c.purchasedFrom, effPD(c,s))}</td>
           <td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td>
           <td>${c.productType||'Shell'}</td>
           <td style="text-align:right">${lbs(s.newW)}</td>
@@ -2512,7 +2538,7 @@ function printReport(direction) {
       }).join('') : '';
       // For open/partial cases, show assignment belongs on the shells, not the case header
       const caseShowCell = isOpenCase ? '—' : (showNames||'—');
-      return `<tr><td>${c.catalogNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom, c.purchasedDate)}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right;font-weight:600">${lbs(c.newW)}</td><td style="text-align:right;font-weight:600">${c.remainingShells}/${c.totalShells}</td><td style="text-align:right;font-weight:700;color:#0f3460">${lbs(c.totalShells*c.newW)}</td><td><span class="badge-${st}">${(CASE_STATUS[st]||{label:st}).label}</span></td><td style="color:#1e40af;font-size:9px">${caseShowCell}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td><td style="color:#92400e;font-size:9px;font-style:italic">${c.notes||''}</td></tr>${shellSubRows}`;
+      return `<tr><td>${c.catalogNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom, effPD(c))}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right;font-weight:600">${lbs(c.newW)}</td><td style="text-align:right;font-weight:600">${c.remainingShells}/${c.totalShells}</td><td style="text-align:right;font-weight:700;color:#0f3460">${lbs(c.totalShells*c.newW)}</td><td><span class="badge-${st}">${(CASE_STATUS[st]||{label:st}).label}</span></td><td style="color:#1e40af;font-size:9px">${caseShowCell}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td><td style="color:#92400e;font-size:9px;font-style:italic">${c.notes||''}</td></tr>${shellSubRows}`;
     }).join('');
 
     const singleRows = activeSingles.map(c=>{
@@ -2520,7 +2546,7 @@ function printReport(direction) {
       const sa = shellAssignments.filter(a=>a.shellId===s.id);
       const showName = [...new Set(sa.map(a=>{const sh=shows.find(x=>x.id===a.showId);return sh?sh.name:null;}).filter(Boolean))].join(', ');
       const checkin = c.createdAt?(()=>{const d=c.createdAt.slice(0,10);const[y,m,day]=d.split('-');return m+'/'+day+'/'+y;})():'—';
-      return `<tr><td>${s.shellNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom||s.purchasedFrom, c.purchasedDate||s.purchasedDate)}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right">${lbs(c.newW)}</td><td style="text-align:right">1/1</td><td style="text-align:right;font-weight:700">${lbs(c.newW)}</td><td><span class="badge-open">Available</span></td><td style="color:#1e40af;font-size:9px">${showName||'—'}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td></tr>`;
+      return `<tr><td>${s.shellNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom||s.purchasedFrom, effPD(c,s))}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right">${lbs(c.newW)}</td><td style="text-align:right">1/1</td><td style="text-align:right;font-weight:700">${lbs(c.newW)}</td><td><span class="badge-open">Available</span></td><td style="color:#1e40af;font-size:9px">${showName||'—'}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td></tr>`;
     }).join('');
 
     const tNEW = activeCases.reduce((s,c)=>s+c.totalShells*c.newW,0);
@@ -2607,7 +2633,7 @@ function printReport(direction) {
       const cls       = e.cls     || srcCase?.cls     || srcShell?.cls     || '';
       const mfg       = e.mfg     || srcCase?.mfg     || srcShell?.mfg     || '—';
       const exNum     = e.exNum   || srcCase?.exNum   || srcShell?.exNum   || '—';
-      const purchased = pfCell(e.purchasedFrom || (isCase ? srcCase?.purchasedFrom : srcShell?.purchasedFrom) || '', e.purchasedDate || (isCase ? srcCase?.purchasedDate : (srcShell?.purchasedDate || srcCase?.purchasedDate)));
+      const purchased = pfCell(e.purchasedFrom || (isCase ? srcCase?.purchasedFrom : srcShell?.purchasedFrom) || '', e.purchasedDate || (isCase ? effPD(srcCase) : effPD(srcCase, srcShell)) || e.checkinDate);
       const srcNotes = isCase ? srcCase?.notes : srcShell?.notes;
       const notesRow = srcNotes ? `<tr style="background:#fffbeb"><td colspan="11" style="padding:3px 10px 4px 20px;font-size:8.5px;color:#92400e;font-style:italic;border-bottom:1px solid #fde68a"><span style="font-weight:700;font-style:normal;color:#b45309">Notes: </span>${srcNotes}</td></tr>` : '';
       return `<tr>
@@ -2913,16 +2939,23 @@ function updateLogTs(kind, id, datetimeLocalValue) {
   } else if (kind === 'case') {
     const c = state.data.cases.find(x => String(x.id) === sid);
     if (c) {
+      const oldDay = (c.createdAt||c.addedAt||'').slice(0,10);
+      const newDay = newTs.slice(0,10);
+      if (oldDay && c.purchasedDate === oldDay) c.purchasedDate = newDay;
       c.createdAt = newTs;
       c.addedAt = newTs;
       // Sync all shells in this case to the same check-in date
       state.data.shells.filter(s => s.caseId === c.id).forEach(s => {
+        const sOld = (s.addedAt||'').slice(0,10);
+        if (sOld && s.purchasedDate === sOld) s.purchasedDate = newDay;
         s.addedAt = newTs;
       });
     }
   } else if (kind === 'shell') {
     const s = state.data.shells.find(x => String(x.id) === sid);
     if (s) {
+      const sOld = (s.addedAt||'').slice(0,10);
+      if (sOld && s.purchasedDate === sOld) s.purchasedDate = newTs.slice(0,10);
       s.addedAt = newTs;
       // Keep parent case createdAt in sync if this is the only shell
       const parentCase = state.data.cases.find(x => x.id === s.caseId);
@@ -3104,7 +3137,7 @@ function renderAddShellTab() {
           <input placeholder="e.g. Casabella Pyro" value="${esc(sf.purchasedFrom||'')}" oninput="state.addShellForm.purchasedFrom=this.value">
         </div>
         <div class="fld">
-          <label>Purchased date</label>
+          <label>Purchased date <span style="font-size:10px;color:#555;font-weight:400">(blank = check-in date)</span></label>
           <input type="date" value="${esc(sf.purchasedDate||'')}" oninput="state.addShellForm.purchasedDate=this.value">
         </div>
       </div>
@@ -3187,7 +3220,7 @@ function addStandaloneShell() {
   state.addShellForm = {
     caseId: String(caseId),
     desc: '', newW: sf.newW, notes: '',
-    purchasedFrom: sf.purchasedFrom||'', purchasedDate: sf.purchasedDate||null,
+    purchasedFrom: sf.purchasedFrom||'',
     purchasedDate: sf.purchasedDate||'',
     checkinDate: sf.checkinDate,
     _lastAdded: lastAdded
@@ -4192,7 +4225,7 @@ function exportLog(direction) {
         c.status, showName,
         c.createdAt ? new Date(c.createdAt).toLocaleDateString() : '',
         c.purchasedFrom||'',
-        c.purchasedDate ? fmtDateUS(c.purchasedDate) : '',
+        fmtDateUS(effPD(c)),
         c.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4210,7 +4243,7 @@ function exportLog(direction) {
         s.status, showName,
         c.createdAt ? new Date(c.createdAt).toLocaleDateString() : '',
         c.purchasedFrom||s.purchasedFrom||'',
-        (c.purchasedDate||s.purchasedDate) ? fmtDateUS(c.purchasedDate||s.purchasedDate) : '',
+        fmtDateUS(effPD(c,s)),
         c.notes||s.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4228,7 +4261,7 @@ function exportLog(direction) {
         s.status, showName,
         s.addedAt ? new Date(s.addedAt).toLocaleDateString() : '',
         s.purchasedFrom||pc.purchasedFrom||'',
-        (s.purchasedDate||pc.purchasedDate) ? fmtDateUS(s.purchasedDate||pc.purchasedDate) : '',
+        fmtDateUS(effPD(pc,s)),
         s.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4256,7 +4289,7 @@ function exportLog(direction) {
       const checkinDate   = srcCase?.createdAt || srcShell?.addedAt || e.checkinDate || '';
       const showUsed      = e.shows && e.shows.length ? e.shows.join(', ') : (e.usedOnShow||'');
       const purchasedFrom = e.purchasedFrom || srcCase?.purchasedFrom || srcShell?.purchasedFrom || '';
-      const purchasedDateRaw = e.purchasedDate || srcShell?.purchasedDate || srcCase?.purchasedDate || '';
+      const purchasedDateRaw = e.purchasedDate || effPD(srcCase, srcShell) || e.checkinDate || '';
       const eMfg          = e.mfg   || srcCase?.mfg   || srcShell?.mfg   || '';
       const eCls          = e.cls   || srcCase?.cls   || srcShell?.cls   || '';
       const eExNum        = e.exNum || srcCase?.exNum || srcShell?.exNum || '';
@@ -4336,7 +4369,7 @@ function exportShowData() {
   XLSX.utils.book_append_sheet(wb, ws1, 'Shows Summary');
 
   // ── Sheet 2: Case Assignments (per show, per container) ──
-  const caseAssignHeader = ['Show Name','Show Date','Container','Catalog #','Case Description','ATF Class','Manufacturer','Shells Assigned','NEW (lbs)','Assigned On'];
+  const caseAssignHeader = ['Show Name','Show Date','Container','Catalog #','Case Description','ATF Class','Manufacturer','Shells Assigned','NEW (lbs)','Assigned On','Purchased From','Purchased Date'];
   const caseAssignRows = [];
   state.containers.forEach(cont => {
     (cont.data.assignments||[]).forEach(a => {
@@ -4348,16 +4381,17 @@ function exportShowData() {
         c.catalogNum, c.name,
         CLASS_LABELS[c.cls]||c.cls, c.mfg||'',
         a.qty, parseFloat(lbs(a.qty*c.newW)),
-        a.assignedAt ? new Date(a.assignedAt).toLocaleDateString() : ''
+        a.assignedAt ? new Date(a.assignedAt).toLocaleDateString() : '',
+        c.purchasedFrom||'', fmtDateUS(effPD(c))
       ]);
     });
   });
   const ws2 = XLSX.utils.aoa_to_sheet([caseAssignHeader, ...caseAssignRows]);
-  ws2['!cols'] = [28,12,18,14,28,10,18,12,12,14].map(w=>({wch:w}));
+  ws2['!cols'] = [28,12,18,14,28,10,18,12,12,14,18,12].map(w=>({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws2, 'Case Assignments');
 
   // ── Sheet 3: Individual Shell Assignments (per show, per container) ──
-  const shellAssignHeader = ['Show Name','Show Date','Container','Shell #','Shell Description','Case Catalog #','Case Name','ATF Class','NET Wt (lbs)','Status','Used Date','Assigned On'];
+  const shellAssignHeader = ['Show Name','Show Date','Container','Shell #','Shell Description','Case Catalog #','Case Name','ATF Class','NET Wt (lbs)','Status','Used Date','Assigned On','Purchased From','Purchased Date'];
   const shellAssignRows = [];
   state.containers.forEach(cont => {
     const contShells = cont.data.shells||[];
@@ -4375,12 +4409,13 @@ function exportShowData() {
         parseFloat(lbs(sl.newW)),
         sl.status,
         sl.usedAt ? (()=>{const d=sl.usedAt.slice(0,10);const [y,m,day]=d.split('-');return m+'/'+day+'/'+y;})() : '',
-        a.assignedAt ? new Date(a.assignedAt).toLocaleDateString() : ''
+        a.assignedAt ? new Date(a.assignedAt).toLocaleDateString() : '',
+        sl.purchasedFrom||(c?c.purchasedFrom||'':''), fmtDateUS(effPD(c, sl))
       ]);
     });
   });
   const ws3 = XLSX.utils.aoa_to_sheet([shellAssignHeader, ...shellAssignRows]);
-  ws3['!cols'] = [28,12,18,14,28,14,28,10,12,12,12,14].map(w=>({wch:w}));
+  ws3['!cols'] = [28,12,18,14,28,14,28,10,12,12,12,14,18,12].map(w=>({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws3, 'Shell Assignments');
 
   const filename = `show_data_${new Date().toISOString().slice(0,10)}.xlsx`;
@@ -4456,7 +4491,7 @@ function exportShellReport() {
   const header = [
     'Shell #', 'Description', 'Case Catalog #', 'Case Name', 'Manufacturer',
     'Shell Size', 'ATF Class', 'EX #', 'NEW (lbs)', 'Status',
-    'Date Checked In', 'Assigned to Show', 'Show Date', 'Used Date'
+    'Date Checked In', 'Purchased From', 'Purchased Date', 'Assigned to Show', 'Show Date', 'Used Date'
   ];
 
   const rows = shells.map(s => {
@@ -4484,6 +4519,8 @@ function exportShellReport() {
       parseFloat(lbs(s.newW)),
       s.status,
       s.addedAt ? new Date(s.addedAt).toLocaleDateString() : '',
+      s.purchasedFrom || (pc ? (pc.purchasedFrom||'') : ''),
+      fmtDateUS(effPD(pc, s)),
       showNames || '—',
       showDates || '—',
       s.usedAt ? new Date(s.usedAt).toLocaleDateString() : '—',
@@ -4501,7 +4538,7 @@ function exportShellReport() {
     header,
     ...rows
   ]);
-  ws['!cols'] = [14,30,14,28,16,10,12,12,10,10,14,28,12,12].map(w=>({wch:w}));
+  ws['!cols'] = [14,30,14,28,16,10,12,12,10,10,14,20,12,28,12,12].map(w=>({wch:w}));
 
   // Style header row (row 4, 0-indexed row 3)
   XLSX.utils.book_append_sheet(wb, ws, 'Shell Inventory');
@@ -4864,6 +4901,7 @@ function saveSub() {
 render();
 loadTitles();
 migrateRemovalLog();
+migratePurchasedDates();
 
 // ── Password Lock ─────────────────────────────────────────────────────────
 const LOCK_KEY = 'pyro_app_password';
@@ -5326,3 +5364,4 @@ function dpBtn(isoVal, cb, placeholder) {
 </script>
 </body>
 </html>
+
