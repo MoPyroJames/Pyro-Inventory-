@@ -533,6 +533,16 @@ function switchTab(name) {
 
 // ── Main render ────────────────────────────────────────────────────────────
 // ── Auto-mark shells used after show date ──────────────────────────────────
+// A show is "done" when it is marked Complete, or its date has passed (and it was not cancelled).
+// Returns the date inventory should be checked out on, or null if the show is not done yet.
+function showDoneDate(sh, today) {
+  if (!sh || sh.status === 'cancelled') return null;
+  const dated = sh.date ? new Date(sh.date + 'T00:00:00') : null;
+  if (sh.status === 'complete') return (dated && dated < today) ? dated : new Date();
+  if (dated && dated < today) return dated;
+  return null;
+}
+
 function autoMarkUsedByShowDate() {
   const today = new Date();
   today.setHours(0,0,0,0);
@@ -540,9 +550,8 @@ function autoMarkUsedByShowDate() {
 
   (state.data.shellAssignments||[]).forEach(sa => {
     const sh = state.shows.find(x=>x.id===sa.showId);
-    if (!sh || !sh.date) return;
-    const showDate = new Date(sh.date + 'T00:00:00');
-    if (showDate >= today) return;
+    const showDate = showDoneDate(sh, today);
+    if (!showDate) return;
 
     const s = state.data.shells.find(x=>x.id===sa.shellId);
     if (!s || s.status === 'used') return;
@@ -580,19 +589,30 @@ function autoMarkUsedByShowDate() {
   // Also handle case-level assignments where shells were NOT individually logged
   // (sealed cases assigned by quantity — no entries in state.data.shells)
   state.data.assignments.forEach(a => {
+    if (a.applied) return;
     const sh = state.shows.find(x=>x.id===a.showId);
-    if (!sh || !sh.date) return;
-    const showDate = new Date(sh.date + 'T00:00:00');
-    if (showDate >= today) return;
+    const showDate = showDoneDate(sh, today);
+    if (!showDate) return;
 
     const c = state.data.cases.find(x=>x.id===a.caseId);
     if (!c || c.status === 'used' || c.isSingle) return;
 
-    // Only auto-mark if case has no individually logged shells
+    // Only handle cases with no individually logged shells (shells are handled per-shell above)
     const cShells = state.data.shells.filter(s=>s.caseId===c.id);
-    if (cShells.length > 0) return; // handled per-shell above
+    if (cShells.length > 0) return;
 
-    // Mark the case itself as used
+    a.applied = true;
+    const qty = Math.max(1, a.qty||1);
+
+    if (qty < (c.remainingShells||0)) {
+      // Only part of the case was used — take those shells out, keep the case in the container
+      c.remainingShells -= qty;
+      c.status = 'partial';
+      changed = true;
+      return;
+    }
+
+    // Whole case used — mark it and log it
     c.status = 'used';
     c.usedAt = c.usedAt || showDate.toISOString();
     c.remainingShells = 0;
@@ -605,6 +625,7 @@ function autoMarkUsedByShowDate() {
         id: Date.now() + Math.random(),
         type: 'case', removedAt: c.usedAt,
         catalogNum: c.catalogNum, name: c.name, mfg: c.mfg||'', cls: c.cls,
+        exNum: c.exNum||'', purchasedFrom: c.purchasedFrom||'',
         newW: c.newW, totalShells: c.totalShells, remainingShells: 0,
         checkinDate: c.createdAt||c.addedAt||null,
         shows: showNames, markedUsed: true, autoMarked: true,
@@ -2180,7 +2201,8 @@ function removeShow(id) {
 function updateShowStatus(id, status) {
   const sh = state.shows.find(x=>x.id===id);
   if (sh) sh.status = status;
-  save(); renderTab('shows');
+  save();
+  render(); // runs auto-removal right away when a show is marked Complete
 }
 
 function openShowDetail(id) {
@@ -2432,7 +2454,7 @@ function printReport(direction) {
     const tTot = activeCases.reduce((s,c)=>s+c.totalShells,0);
     const sNEW = activeSingles.reduce((s,c)=>s+c.newW,0);
 
-    const showRows = shows.filter(sh=>sh.status!=='completed').map(sh=>{
+    const showRows = shows.filter(sh=>sh.status!=='complete'&&sh.status!=='cancelled').map(sh=>{
       const sa=assignments.filter(a=>a.showId===sh.id);
       const ssa=(shellAssignments||[]).filter(a=>a.showId===sh.id&&!a.bulkAssignId);
       const sn=sa.reduce((s,a)=>{const c=cases.find(x=>x.id===a.caseId);return s+(c?a.qty*c.newW:0);},0)+ssa.reduce((s,a)=>{const sl=shells.find(x=>x.id===a.shellId);return s+(sl?sl.newW:0);},0);
