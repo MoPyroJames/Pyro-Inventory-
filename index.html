@@ -2237,7 +2237,7 @@ function doAssign(showId) {
   });
 
   state.assignForm.qty = '1';
-  save(); renderTab('shows');
+  save(); render(); // render() pulls inventory right away if the show is already complete
 }
 
 function removeAssignment(id) {
@@ -2276,7 +2276,7 @@ function updateAssignQty(id, delta) {
     state.data.shellAssignments = state.data.shellAssignments.filter(sa=>!toRemove.has(sa.id));
   }
 
-  save(); renderTab('shows');
+  save(); render();
 }
 
 function toggleShellSelect(shellId, checked) {
@@ -2305,7 +2305,7 @@ function assignSelectedShells(showId) {
   state.assignForm.selectedShells = {};
   state.assignForm.shellCaseId = '';
   state.assignErr = '';
-  save(); renderTab('shows');
+  save(); render();
 }
 
 function removeShellAssignment(id) {
