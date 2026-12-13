@@ -380,6 +380,44 @@ function save() { saveCurrentContainer(); saveSharedShows(); }
 
 // ── Backfill removal log entries missing cls/mfg/exNum/purchasedFrom ────────
 // ── Stamp existing cases/shells with a purchased date = their check-in date ──
+// ── Give fully-checked-out cases (older data) a single case entry in the checked-out log ──
+function migrateWholeCaseLog() {
+  const d = state.data;
+  if (!d.removalLog) d.removalLog = [];
+  let changed = false;
+  (d.cases||[]).forEach(c => {
+    if (c.isSingle) return;
+    const cShells = (d.shells||[]).filter(s=>s.caseId===c.id);
+    const hasEntry = d.removalLog.some(e=>e.type==='case' && e.catalogNum===c.catalogNum);
+    if (hasEntry) return;
+    const allShellsUsed = cShells.length>0 && cShells.every(s=>s.status==='used');
+    const caseDone = c.status==='used' || allShellsUsed || ((c.remainingShells||0)===0 && (c.totalShells||0)>0 && c.status==='empty');
+    if (!caseDone) return;
+    // only when the case really is fully used (all its shells used, or no shell records to contradict it)
+    if (cShells.length && !allShellsUsed) return;
+    const usedAt = cShells.reduce((latest,s)=>{ const t=s.usedAt?new Date(s.usedAt).getTime():0; return t>latest?t:latest; }, c.usedAt?new Date(c.usedAt).getTime():0) || Date.now();
+    const sIds = new Set(cShells.map(s=>s.id));
+    const names = [...new Set([
+      ...(d.assignments||[]).filter(a=>a.caseId===c.id).map(a=>a.showId),
+      ...(d.shellAssignments||[]).filter(a=>a.caseId===c.id||sIds.has(a.shellId)).map(a=>a.showId),
+    ].map(id=>{const sh=state.shows.find(x=>x.id===id);return sh?sh.name:null;}).filter(Boolean))];
+    cShells.forEach(s=>{ if(s.usedOnShow && !names.includes(s.usedOnShow)) names.push(s.usedOnShow); });
+    c.status = 'used';
+    c.usedAt = c.usedAt || new Date(usedAt).toISOString();
+    d.removalLog.push({
+      id: Date.now()+Math.random(), type:'case',
+      removedAt: new Date(usedAt+1).toISOString(),
+      catalogNum:c.catalogNum, name:c.name, mfg:c.mfg||'', cls:c.cls, exNum:c.exNum||'',
+      purchasedFrom:c.purchasedFrom||'', purchasedDate:c.purchasedDate||null,
+      newW:c.newW, totalShells:c.totalShells, remainingShells:0,
+      checkinDate:c.createdAt||c.addedAt||null,
+      shows:names, markedUsed:true, autoMarked:true, parentCatalog:c.catalogNum,
+    });
+    changed = true;
+  });
+  if (changed) save();
+}
+
 function migratePurchasedDates() {
   let changed = false;
   const day = ts => (ts||'').slice(0,10);
@@ -473,6 +511,23 @@ function statusBadge(status, map) {
 }
 function lbs(oz) { return (oz/16).toFixed(4); }
 // YYYY-MM-DD (or ISO) -> MM/DD/YYYY without timezone shifting
+// ── Whole-case check-outs ──
+// When an entire case is checked out, list just the case — hide the individual shell entries
+// that belong to it. Shells used earlier from a case that was later removed with shells
+// still inside are kept, since the case entry only covers what was left.
+function collapseWholeCaseLog(log) {
+  const caseEntries = new Map((log||[]).filter(e=>e.type==='case').map(e=>[e.catalogNum, e]));
+  return (log||[]).filter(e => {
+    if (e.type !== 'shell') return true;
+    const ce = caseEntries.get(e.parentCatalog);
+    if (!ce) return true;
+    if ((ce.remainingShells||0) === 0) return false;   // whole case used — case line covers it
+    return !e.removedWithCase;                          // case removed with shells inside
+  });
+}
+function caseOutQty(e) { return (e.remainingShells||0) > 0 ? e.remainingShells : (e.totalShells||0); }
+function outEntryW(e) { return e.type==='case' ? (e.newW||0) * caseOutQty(e) : (e.newW||0); }
+
 function effPD(c, sh) {
   if (!c && sh) c = (state.data.cases||[]).find(x=>x.id===sh.caseId);
   return (sh&&sh.purchasedDate) || (c&&c.purchasedDate) || (sh&&sh.addedAt) || (c&&(c.createdAt||c.addedAt)) || '';
@@ -733,6 +788,7 @@ function autoMarkUsedByShowDate() {
 
 function render() {
   migratePurchasedDates();
+  migrateWholeCaseLog();
   autoMarkUsedByShowDate();
   populateContainerSelector();
   updateMetrics();
@@ -2616,7 +2672,7 @@ function printReport(direction) {
 
   } else {
     // ── CHECKED-OUT REPORT ───────────────────────────────────────────────
-    const log = removalLog||[];
+    const log = collapseWholeCaseLog(removalLog||[]);
     if (!log.length) { alert('No check-outs logged yet.'); return; }
 
     const outRows = [...log].sort((a,b)=>new Date(a.removedAt)-new Date(b.removedAt)).map(e=>{
@@ -2639,11 +2695,11 @@ function printReport(direction) {
       const notesRow = srcNotes ? `<tr style="background:#fffbeb"><td colspan="12" style="padding:3px 10px 4px 20px;font-size:8.5px;color:#92400e;font-style:italic;border-bottom:1px solid #fde68a"><span style="font-weight:700;font-style:normal;color:#b45309">Notes: </span>${srcNotes}</td></tr>` : '';
       return `<tr>
         <td style="color:${isCase?'#c0392b':'#7c3aed'}">${isCase?e.catalogNum:e.shellNum}</td>
-        <td>${isCase?e.name:e.desc}</td>
+        <td>${isCase?`${e.name} <span style="font-size:8px;color:#991b1b;font-weight:700">(whole case — ${caseOutQty(e)} shell${caseOutQty(e)!==1?'s':''})</span>`:e.desc}</td>
         <td>${CLASS_LABELS[cls]||cls||'—'}</td>
         <td>${mfg}</td>
         <td style="color:#b45309;font-family:monospace">${exNum}</td>
-        <td style="text-align:right;font-family:monospace;font-weight:600">${lbs(e.newW)}</td>
+        <td style="text-align:right;font-family:monospace;font-weight:600">${lbs(outEntryW(e))}</td>
         <td style="font-family:monospace;color:#16543a">${checkinStr}</td>
         <td style="font-family:monospace;color:#991b1b;font-weight:700">${checkoutStr}</td>
         <td style="color:#1e40af">${showUsed}</td>
@@ -2654,7 +2710,7 @@ function printReport(direction) {
       </tr>`;
     }).join('');
 
-    const tNEWout = log.reduce((s,e)=>s+(e.newW||0),0);
+    const tNEWout = log.reduce((s,e)=>s+outEntryW(e),0);
 
     const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Checked-Out Report</title><style>${printReportCSS('#e84545')}</style></head><body>
   <div class="no-print">
@@ -2741,7 +2797,7 @@ function renderLogTab() {
   });
 
   // Check-outs: from removalLog
-  removalLog.forEach(e => {
+  collapseWholeCaseLog(removalLog).forEach(e => {
     txns.push({
       _kind: 'out',
       _ref: e.type,
@@ -2751,8 +2807,8 @@ function renderLogTab() {
       name: e.type==='case' ? e.name : e.desc,
       mfg: e.mfg||'',
       cls: e.cls||'',
-      newW: e.type==='case' ? e.newW*(e.remainingShells||0) : e.newW,
-      qty: e.type==='case' ? (e.remainingShells||0) : 1,
+      newW: outEntryW(e),
+      qty: e.type==='case' ? caseOutQty(e) : 1,
       ts: e.removedAt || '',
       shows: e.shows||[],
       markedUsed: e.markedUsed,
@@ -4285,7 +4341,7 @@ function exportLog(direction) {
     // Items that were checked in and have been checked out
     const header = ['Type','ID / Catalog #','Description','Manufacturer','ATF Class','EX #','Shell Size','NEW (lbs)','Check-in Date','Check-out Date','Show(s) Used On','Auto-marked','Purchased From','Purchased Date','Notes','Container','Licensee'];
 
-    const rows = (removalLog||[]).map(e => {
+    const rows = collapseWholeCaseLog(removalLog||[]).map(e => {
       const srcCase  = e.type==='case'  ? cases.find(c=>c.catalogNum===e.catalogNum) : null;
       const srcShell = e.type==='shell' ? shells.find(s=>s.shellNum===e.shellNum)    : null;
       const checkinDate   = srcCase?.createdAt || srcShell?.addedAt || e.checkinDate || '';
@@ -4298,12 +4354,12 @@ function exportLog(direction) {
       return [
         e.type==='case' ? 'Case' : 'Shell',
         e.type==='case' ? e.catalogNum : e.shellNum,
-        e.type==='case' ? e.name : e.desc,
+        e.type==='case' ? `${e.name} (whole case — ${caseOutQty(e)} shell${caseOutQty(e)!==1?'s':''})` : e.desc,
         eMfg,
         CLASS_LABELS[eCls]||eCls||'',
         eExNum,
         '',
-        parseFloat(lbs(e.newW)),
+        parseFloat(lbs(outEntryW(e))),
         checkinDate ? new Date(checkinDate).toLocaleDateString() : '',
         e.removedAt ? new Date(e.removedAt).toLocaleDateString() : '',
         showUsed||'',
