@@ -364,7 +364,7 @@ let state = {
   editingCase: null,
   editingShell: null,
   search: '', showFilter: '', statusFilter: '', showUsedCases: false,
-  caseForm: {name:'',mfg:'',cls:'1C',productType:'Shell',newW:'',totalShells:'',show:'',shellSize:'',caseCost:'',exNum:'',purchasedFrom:'',isSingle:false,singleQty:'1',qty:'1',notes:'',notesOnReport:false,isChain:false,chainCount:'',shellsPerChain:'',boxCount:'1',isAssortment:false,assortmentShells:[]},
+  caseForm: {name:'',mfg:'',cls:'1C',productType:'Shell',newW:'',totalShells:'',show:'',shellSize:'',caseCost:'',exNum:'',purchasedFrom:'',purchasedDate:'',isSingle:false,singleQty:'1',qty:'1',notes:'',notesOnReport:false,isChain:false,chainCount:'',shellsPerChain:'',boxCount:'1',isAssortment:false,assortmentShells:[]},
   shellForm: {desc:'',shellNewW:'',shellSize:'',notes:''},
   showForm: {name:'',date:'',location:'',notes:''},
   assignForm: {caseId:'',qty:'1',shellCaseId:'',selectedShells:{}},
@@ -400,6 +400,11 @@ function migrateRemovalLog() {
         ? (srcCase?.createdAt||srcCase?.addedAt)
         : (srcShell?.addedAt||srcCase?.createdAt);
       if (ci) { e.checkinDate = ci; changed = true; }
+    }
+    // purchasedDate backfill
+    if (!e.purchasedDate) {
+      const pd = (e.type==='shell' ? srcShell?.purchasedDate : null) || srcCase?.purchasedDate;
+      if (pd) { e.purchasedDate = pd; changed = true; }
     }
     // purchasedFrom — always try to fill even if already set to empty string
     if (!e.purchasedFrom) {
@@ -446,6 +451,9 @@ function statusBadge(status, map) {
   return `<span class="badge badge-${esc(status)}">${esc(lbl)}</span>`;
 }
 function lbs(oz) { return (oz/16).toFixed(4); }
+// YYYY-MM-DD (or ISO) -> MM/DD/YYYY without timezone shifting
+function pfCell(vendor, date) { const v = vendor ? String(vendor) : ''; const d = date ? fmtDateUS(date) : ''; if (!v && !d) return '—'; return (v || '') + (d ? (v ? '<br>' : '') + '<span style="font-size:9px;opacity:.85">' + d + '</span>' : ''); }
+function fmtDateUS(d) { if(!d) return '—'; const t=String(d).slice(0,10).split('-'); return t.length===3 ? t[1]+'/'+t[2]+'/'+t[0] : String(d); }
 
 // Returns 'assigned' if shell has any active show assignment, else its stored status
 function shellDisplayStatus(shellId) {
@@ -576,7 +584,7 @@ function autoMarkUsedByShowDate() {
         parentCatalog: c?.catalogNum||'',
         parentName: c?.name||'',
         shellNum: s.shellNum, desc: s.desc, newW: s.newW,
-        cls: c?.cls, mfg: c?.mfg||'', exNum: c?.exNum||'', purchasedFrom: s.purchasedFrom||c?.purchasedFrom||'',
+        cls: c?.cls, mfg: c?.mfg||'', exNum: c?.exNum||'', purchasedFrom: s.purchasedFrom||c?.purchasedFrom||'', purchasedDate: s.purchasedDate||c?.purchasedDate||null,
         checkinDate: s.addedAt||null,
         status: 'used', shows: [sh.name],
         removedWithCase: false, markedUsed: true, autoMarked: true,
@@ -625,7 +633,7 @@ function autoMarkUsedByShowDate() {
         id: Date.now() + Math.random(),
         type: 'case', removedAt: c.usedAt,
         catalogNum: c.catalogNum, name: c.name, mfg: c.mfg||'', cls: c.cls,
-        exNum: c.exNum||'', purchasedFrom: c.purchasedFrom||'',
+        exNum: c.exNum||'', purchasedFrom: c.purchasedFrom||'', purchasedDate: c.purchasedDate||null,
         newW: c.newW, totalShells: c.totalShells, remainingShells: 0,
         checkinDate: c.createdAt||c.addedAt||null,
         shows: showNames, markedUsed: true, autoMarked: true,
@@ -653,7 +661,7 @@ function autoMarkUsedByShowDate() {
           state.data.removalLog.push({
             id: Date.now()+Math.random(), type:'shell', removedAt:s.usedAt,
             parentCatalog:c.catalogNum, parentName:c.name, shellNum:s.shellNum, desc:s.desc, newW:s.newW,
-            cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'',
+            cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'', purchasedDate: s.purchasedDate||c.purchasedDate||null,
             checkinDate:s.addedAt||null, status:'used', shows:[], removedWithCase:false, markedUsed:true, autoMarked:true,
           });
         }
@@ -672,7 +680,7 @@ function autoMarkUsedByShowDate() {
         state.data.removalLog.push({
           id: Date.now()+Math.random(), type:'shell', removedAt:s.usedAt,
           parentCatalog:c.catalogNum, parentName:c.name, shellNum:s.shellNum, desc:s.desc, newW:s.newW,
-          cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'',
+          cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'', purchasedDate: s.purchasedDate||c.purchasedDate||null,
           checkinDate:s.addedAt||null, status:'used', shows:names, removedWithCase:false, markedUsed:true, autoMarked:true,
         });
       }
@@ -686,7 +694,7 @@ function autoMarkUsedByShowDate() {
         const names = [...new Set(state.data.assignments.filter(x=>x.caseId===c.id).map(x=>{const sh=state.shows.find(y=>y.id===x.showId);return sh?sh.name:null;}).filter(Boolean))];
         state.data.removalLog.push({
           id: Date.now()+Math.random(), type:'case', removedAt:c.usedAt,
-          catalogNum:c.catalogNum, name:c.name, mfg:c.mfg||'', cls:c.cls, exNum:c.exNum||'', purchasedFrom:c.purchasedFrom||'',
+          catalogNum:c.catalogNum, name:c.name, mfg:c.mfg||'', cls:c.cls, exNum:c.exNum||'', purchasedFrom:c.purchasedFrom||'', purchasedDate: c.purchasedDate||null,
           newW:c.newW, totalShells:c.totalShells, remainingShells:0, checkinDate:c.createdAt||c.addedAt||null,
           shows:names, markedUsed:true, autoMarked:true, parentCatalog:c.catalogNum,
         });
@@ -765,8 +773,9 @@ function renderCasesTab() {
       ? `<div style="display:flex;flex-direction:column;gap:4px">
           <input class="edit-input" type="number" min="0" step="0.01" value="${esc(state.editingCase.caseCost||'')}" oninput="state.editingCase.caseCost=this.value;renderTab(state.tab)" onkeydown="editKeydown(event)" placeholder="Case cost $" style="width:90px"/>
           <input class="edit-input" value="${esc(state.editingCase.purchasedFrom||'')}" oninput="state.editingCase.purchasedFrom=this.value" onkeydown="editKeydown(event)" placeholder="Purchased from" style="width:120px;font-size:11px"/>
+          <input class="edit-input" type="date" title="Purchased date" value="${esc(state.editingCase.purchasedDate||'')}" oninput="state.editingCase.purchasedDate=this.value" onkeydown="editKeydown(event)" style="width:120px;font-size:11px"/>
          </div>`
-      : `<div style="font-family:var(--mono);font-size:12px"><div style="color:#e5e5e5">${caseCostStr}</div><div style="color:#555;font-size:10px">unit: ${unitCostStr}</div>${c.purchasedFrom?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif;margin-top:2px">from: ${esc(c.purchasedFrom)}</div>`:''}</div>`;
+      : `<div style="font-family:var(--mono);font-size:12px"><div style="color:#e5e5e5">${caseCostStr}</div><div style="color:#555;font-size:10px">unit: ${unitCostStr}</div>${c.purchasedFrom?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif;margin-top:2px">from: ${esc(c.purchasedFrom)}</div>`:''}${c.purchasedDate?`<div style="color:#60a5fa;font-size:10px;font-family:sans-serif">bought: ${fmtDateUS(c.purchasedDate)}</div>`:''}</div>`;
 
     const actionBtns = isEdit
       ? `<button class="btn-sm success" onclick="saveEditingCase()">Save</button><button class="btn-sm" onclick="cancelEditCase()">Cancel</button>`
@@ -798,7 +807,7 @@ function renderCasesTab() {
             <span>Used: <strong>${usedCount} shells</strong></span>
             ${totalAssigned>0?`<span>Show-assigned: <strong style="color:#60a5fa;font-family:var(--mono)">${totalAssigned} shells</strong></span>`:''}
             ${c.isChain?`<span style="background:#1a2e1f;color:#86efac;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;font-family:var(--mono)">CHAIN</span><span style="font-family:var(--mono);font-size:16px;font-weight:700;color:#fbbf24">${c.packingStr||`${c.chainCount}/${c.shellsPerChain}/${c.boxCount||1}`}</span><span style="font-size:11px;color:#888">${c.chainCount} chains · ${c.shellsPerChain} shells/fuse · ${c.boxCount||1} box = ${c.totalShells} shells total</span>`:c.isAssortment?`<span style="background:#1a2233;color:#60a5fa;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;font-family:var(--mono)">ASSORTMENT</span><span style="font-size:11px;color:#888">${c.shellSize||'same size'} shells · ${c.totalShells} total effects</span>`:''}
-            ${(()=>{const cc=c.caseCost!=null?c.caseCost:(c.price!=null?c.price:null);if(cc==null&&!c.purchasedFrom)return '';const uc=cc!=null?(cc/c.totalShells).toFixed(2):null;return `${cc!=null?`<span>Case cost: <strong>$${parseFloat(cc).toFixed(2)}</strong></span><span>Unit cost: <strong>$${uc}</strong></span>`:''} ${c.purchasedFrom?`<span>Purchased from: <strong>${esc(c.purchasedFrom)}</strong></span>`:''}`;})()}
+            ${(()=>{const cc=c.caseCost!=null?c.caseCost:(c.price!=null?c.price:null);if(cc==null&&!c.purchasedFrom&&!c.purchasedDate)return '';const uc=cc!=null?(cc/c.totalShells).toFixed(2):null;return `${cc!=null?`<span>Case cost: <strong>$${parseFloat(cc).toFixed(2)}</strong></span><span>Unit cost: <strong>$${uc}</strong></span>`:''} ${c.purchasedFrom?`<span>Purchased from: <strong>${esc(c.purchasedFrom)}</strong></span>`:''} ${c.purchasedDate?`<span>Purchased: <strong>${fmtDateUS(c.purchasedDate)}</strong></span>`:''}`;})()}
             <span>Type: <strong>${esc(c.productType||'Shell')}</strong></span>
             ${c.exNum?`<span>EX #: <strong style="font-family:var(--mono);color:var(--amber)">${esc(c.exNum)}</strong></span>`:''}
             <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -912,9 +921,10 @@ function renderShellDetail(el) {
       ? `<div style="display:flex;flex-direction:column;gap:4px">
           <input class="edit-input" value="${esc(state.editingShell.desc)}" oninput="state.editingShell.desc=this.value" onkeydown="shellEditKeydown(event)" placeholder="Description / lot" autofocus style="width:100%"/>
           <input class="edit-input" value="${esc(state.editingShell.purchasedFrom||'')}" oninput="state.editingShell.purchasedFrom=this.value" onkeydown="shellEditKeydown(event)" placeholder="Purchased from" style="width:100%;font-size:11px"/>
+          <input class="edit-input" type="date" title="Purchased date" value="${esc(state.editingShell.purchasedDate||'')}" oninput="state.editingShell.purchasedDate=this.value" onkeydown="shellEditKeydown(event)" style="width:100%;font-size:11px"/>
           <input class="edit-input" value="${esc(state.editingShell.notes||'')}" oninput="state.editingShell.notes=this.value" onkeydown="shellEditKeydown(event)" placeholder="Notes" style="width:100%;font-size:11px"/>
          </div>`
-      : `<div><span class="editable-val" title="Click Edit to change" style="cursor:default">${esc(s.desc)}</span>${s.purchasedFrom?`<div style="font-size:10px;color:#60a5fa;margin-top:2px">from: ${esc(s.purchasedFrom)}</div>`:''} ${s.notes?`<div style="font-size:10px;color:#fbbf24;margin-top:2px">📝 ${esc(s.notes)}</div>`:''}</div>`;
+      : `<div><span class="editable-val" title="Click Edit to change" style="cursor:default">${esc(s.desc)}</span>${s.purchasedFrom?`<div style="font-size:10px;color:#60a5fa;margin-top:2px">from: ${esc(s.purchasedFrom)}</div>`:''}${s.purchasedDate?`<div style="font-size:10px;color:#60a5fa">bought: ${fmtDateUS(s.purchasedDate)}</div>`:''} ${s.notes?`<div style="font-size:10px;color:#fbbf24;margin-top:2px">📝 ${esc(s.notes)}</div>`:''}</div>`;
     const newWCell = isEditS
       ? `<input class="edit-input" type="number" min=".0001" step=".0001" value="${esc(state.editingShell.newW)}" oninput="state.editingShell.newW=this.value" onkeydown="shellEditKeydown(event)" style="width:90px"/>`
       : `<span class="editable-val" onclick="startEditShell(${s.id})">${lbs(s.newW)}</span>`;
@@ -1298,6 +1308,7 @@ function renderAddTab() {
         </div>
         <div class="fld"><label>Case cost ($)</label><input type="number" min="0" step="0.01" placeholder="0.00" value="${esc(caseForm.caseCost)}" oninput="state.caseForm.caseCost=this.value"></div>
         <div class="fld"><label>Purchased from</label><input placeholder="e.g. Casabella Pyro" value="${esc(caseForm.purchasedFrom)}" oninput="state.caseForm.purchasedFrom=this.value"></div>
+        <div class="fld"><label>Purchased date</label><input type="date" value="${esc(caseForm.purchasedDate||'')}" oninput="state.caseForm.purchasedDate=this.value"></div>
         <div class="fld"><label>Unit cost ($)</label><input type="text" readonly style="background:#0a0a0a;color:#888;cursor:default" value="${caseForm.caseCost&&caseForm.totalShells&&parseInt(caseForm.totalShells)>0?'$'+(parseFloat(caseForm.caseCost)/parseInt(caseForm.totalShells)).toFixed(2):'auto'}"></div>
       </div>
       <div class="form-grid" style="grid-template-columns:auto 1fr 1fr 1fr auto auto;align-items:flex-end;gap:12px;margin-top:8px">
@@ -1433,7 +1444,7 @@ function renderReportTab() {
         <td class="td-sub">${esc(s.desc)}</td>
         <td class="td-sub">${badge(c.cls)}</td>
         <td class="td-sub" style="font-size:11px;color:#888">${esc(c.mfg||'—')}</td>
-        <td class="td-sub" style="font-size:11px;color:#60a5fa">${esc(c.purchasedFrom||'—')}</td>
+        <td class="td-sub" style="font-size:11px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), s.purchasedDate||c.purchasedDate)}</td>
         <td class="td-sub" style="font-family:var(--mono);font-size:11px;color:#fbbf24">${esc(c.exNum||'—')}</td>
         <td class="td-sub" style="font-size:11px;color:#aaa">${esc(c.productType||'Shell')}</td>
         <td class="td-sub" style="text-align:right;font-family:var(--mono)">${lbs(s.newW)}</td>
@@ -1461,7 +1472,7 @@ function renderReportTab() {
       <td style="font-weight:600">${esc(c.name)}</td>
       <td>${badge(c.cls)}</td>
       <td style="font-size:12px;color:#888">${esc(c.mfg||'—')}</td>
-      <td style="font-size:12px;color:#60a5fa">${esc(c.purchasedFrom||'—')}</td>
+      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||''), c.purchasedDate)}</td>
       <td style="font-family:var(--mono);font-size:12px;color:#fbbf24">${esc(c.exNum||'—')}</td>
       <td style="font-size:12px;color:#aaa">${esc(c.productType||'Shell')}</td>
       <td style="text-align:right;font-family:var(--mono)">${lbs(c.newW)}</td>
@@ -1524,7 +1535,7 @@ function renderReportTab() {
       <td style="font-weight:600">${esc(c.name)}</td>
       <td>${badge(c.cls)}</td>
       <td style="font-size:12px;color:#888">${esc(c.mfg||'—')}</td>
-      <td style="font-size:12px;color:#60a5fa">${esc(c.purchasedFrom||s.purchasedFrom||'—')}</td>
+      <td style="font-size:12px;color:#60a5fa">${pfCell(esc(c.purchasedFrom||s.purchasedFrom||''), c.purchasedDate||s.purchasedDate)}</td>
       <td style="font-family:var(--mono);font-size:12px;color:#fbbf24">${esc(c.exNum||'—')}</td>
       <td style="font-size:12px;color:#aaa">${esc(c.productType||'Shell')}</td>
       <td style="text-align:right;font-family:var(--mono)">${lbs(c.newW)}</td>
@@ -1573,7 +1584,7 @@ function renderReportTab() {
       <div style="overflow-x:auto;margin-bottom:20px">
         <table>
           <colgroup><col style="width:7%"><col style="width:12%"><col style="width:5%"><col style="width:7%"><col style="width:8%"><col style="width:5%"><col style="width:6%"><col style="width:6%"><col style="width:7%"><col style="width:6%"><col style="width:9%"><col style="width:7%"><col style="width:7%"><col style="width:7%"></colgroup>
-          <thead><tr><th>Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From</th><th>EX #</th><th>Type</th><th>NEW/unit (lbs)</th><th>Units rem/tot</th><th>Case NEW (lbs)</th><th>Status</th><th>Assigned to show(s)</th><th style="color:#86efac">Check-in</th><th style="color:#fca5a5">Check-out</th><th style="color:#fbbf24">Notes</th><th style="color:#f87171">Remove</th></tr></thead>
+          <thead><tr><th>Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From / Date</th><th>EX #</th><th>Type</th><th>NEW/unit (lbs)</th><th>Units rem/tot</th><th>Case NEW (lbs)</th><th>Status</th><th>Assigned to show(s)</th><th style="color:#86efac">Check-in</th><th style="color:#fca5a5">Check-out</th><th style="color:#fbbf24">Notes</th><th style="color:#f87171">Remove</th></tr></thead>
           <tbody>${caseRows||`<tr><td colspan="16" class="empty">No cases recorded.</td></tr>`}</tbody>
           ${reportCases.length>0?`<tfoot><tr><td colspan="8">Totals</td><td style="font-family:var(--mono)">${tRem}/${tTot}</td><td style="font-family:var(--mono)">${lbs(tNEW)} lbs</td><td colspan="6"></td></tr></tfoot>`:''}
         </table>
@@ -1584,7 +1595,7 @@ function renderReportTab() {
       <div style="overflow-x:auto;margin-bottom:20px">
         <table>
           <colgroup><col style="width:7%"><col style="width:12%"><col style="width:5%"><col style="width:7%"><col style="width:8%"><col style="width:5%"><col style="width:6%"><col style="width:6%"><col style="width:7%"><col style="width:6%"><col style="width:9%"><col style="width:7%"><col style="width:7%"><col style="width:7%"></colgroup>
-          <thead><tr><th>Shell #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From</th><th>EX #</th><th>Type</th><th>NEW (lbs)</th><th>Rem/Tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to show(s)</th><th style="color:#86efac">Check-in</th><th style="color:#fca5a5">Used date</th><th style="color:#fbbf24">Notes</th><th style="color:#f87171">Remove</th></tr></thead>
+          <thead><tr><th>Shell #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From / Date</th><th>EX #</th><th>Type</th><th>NEW (lbs)</th><th>Rem/Tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to show(s)</th><th style="color:#86efac">Check-in</th><th style="color:#fca5a5">Used date</th><th style="color:#fbbf24">Notes</th><th style="color:#f87171">Remove</th></tr></thead>
           <tbody>${singleRows}</tbody>
           <tfoot><tr><td colspan="8">Totals</td><td>${reportSingles.length}/${reportSingles.length}</td><td style="font-family:var(--mono)">${lbs(reportSingles.reduce((s,c)=>s+c.newW,0))} lbs</td><td colspan="6"></td></tr></tfoot>
         </table>
@@ -1750,7 +1761,7 @@ function removeAssortmentShell(idx) {
 }
 
 function addCase() {
-  const {name,mfg,cls,productType,newW,totalShells,show,shellSize,caseCost,exNum,purchasedFrom,isSingle,isChain,chainCount,shellsPerChain,boxCount,isAssortment,assortmentShells,notes,notesOnReport} = state.caseForm;
+  const {name,mfg,cls,productType,newW,totalShells,show,shellSize,caseCost,exNum,purchasedFrom,purchasedDate,isSingle,isChain,chainCount,shellsPerChain,boxCount,isAssortment,assortmentShells,notes,notesOnReport} = state.caseForm;
   if (!name.trim()) { state.caseErr='Product description required.'; renderTab('add'); return; }
   if (!parseFloat(newW)||parseFloat(newW)<=0) { state.caseErr='Net explosive weight required.'; renderTab('add'); return; }
 
@@ -1795,13 +1806,14 @@ function addCase() {
     status: isSingle ? 'open' : 'sealed',
     notes: notes.trim()||null, notesOnReport: notesOnReport||false,
     purchasedFrom: purchasedFrom.trim()||null,
+    purchasedDate: purchasedDate||null,
     source:'manual', createdAt:new Date().toISOString()
   };
   state.data.cases.push(newCase);
   autoLogShells(newCase);
   }
   save();
-  state.caseForm = {name:'',mfg:'',cls:'1C',productType:'Shell',newW:'',totalShells:'',show:show,shellSize:'',caseCost:'',exNum:'',purchasedFrom:'',isSingle:false,singleQty:'1',qty:'1',notes:'',notesOnReport:false,isChain:false,chainCount:'',shellsPerChain:'',boxCount:'1',isAssortment:false,assortmentShells:[]};
+  state.caseForm = {name:'',mfg:'',cls:'1C',productType:'Shell',newW:'',totalShells:'',show:show,shellSize:'',caseCost:'',exNum:'',purchasedFrom:'',purchasedDate:'',isSingle:false,singleQty:'1',qty:'1',notes:'',notesOnReport:false,isChain:false,chainCount:'',shellsPerChain:'',boxCount:'1',isAssortment:false,assortmentShells:[]};
   switchTab('cases');
 }
 
@@ -1860,7 +1872,7 @@ function removeCase(id) {
           id: Date.now(), type:'shell', removedAt: new Date().toISOString(),
           parentCatalog: c.catalogNum, parentName: c.name,
           shellNum: s.shellNum, desc: s.desc, newW: s.newW, status: s.status,
-          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: s.purchasedFrom||c.purchasedFrom||'',
+          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: s.purchasedFrom||c.purchasedFrom||'', purchasedDate: s.purchasedDate||c.purchasedDate||null,
           checkinDate: s.addedAt||c.createdAt||null,
           shows: sShowNames.length ? sShowNames : showNames, removedWithCase: false,
         });
@@ -1870,7 +1882,7 @@ function removeCase(id) {
           id: Date.now(), type:'shell', removedAt: new Date().toISOString(),
           parentCatalog: c.catalogNum, parentName: c.name,
           shellNum: c.catalogNum, desc: c.name, newW: c.newW, status: c.status,
-          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: c.purchasedFrom||'',
+          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: c.purchasedFrom||'', purchasedDate: c.purchasedDate||null,
           checkinDate: c.createdAt||null,
           shows: showNames, removedWithCase: false,
         });
@@ -1891,7 +1903,7 @@ function removeCase(id) {
           id: Date.now()+i+1, type:'shell', removedAt: new Date().toISOString(),
           parentCatalog: c.catalogNum, parentName: c.name,
           shellNum: s.shellNum, desc: s.desc, newW: s.newW, status: s.status,
-          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: s.purchasedFrom||c.purchasedFrom||'',
+          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: s.purchasedFrom||c.purchasedFrom||'', purchasedDate: s.purchasedDate||c.purchasedDate||null,
           checkinDate: s.addedAt||c.createdAt||null,
           shows: sShowNames, removedWithCase: true,
         });
@@ -1935,7 +1947,7 @@ function updateCaseStatus(id, status) {
           shellNum: shell?.shellNum||c.catalogNum,
           desc: shell?.desc||c.name,
           newW: c.newW, status: 'used',
-          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: shell?.purchasedFrom||c.purchasedFrom||'',
+          cls: c.cls, mfg: c.mfg||'', exNum: c.exNum||'', purchasedFrom: shell?.purchasedFrom||c.purchasedFrom||'', purchasedDate: shell?.purchasedDate||c.purchasedDate||null,
           checkinDate: shell?.addedAt||c.createdAt||null,
           shows: showNames, markedUsed: true,
         });
@@ -2026,7 +2038,7 @@ function addShellCount(id) { adjustRemaining(id,1); }
 function startEditCase(id) {
   const c = state.data.cases.find(x=>x.id===id);
   if (!c) return;
-  state.editingCase = {id:c.id, name:c.name, mfg:c.mfg||'', exNum:c.exNum||'', productType:c.productType||'Shell', newW:String((c.newW/16).toFixed(4)), caseCost:c.caseCost!=null?String(c.caseCost):(c.price!=null?String(c.price):''), purchasedFrom:c.purchasedFrom||''};
+  state.editingCase = {id:c.id, name:c.name, mfg:c.mfg||'', exNum:c.exNum||'', productType:c.productType||'Shell', newW:String((c.newW/16).toFixed(4)), caseCost:c.caseCost!=null?String(c.caseCost):(c.price!=null?String(c.price):''), purchasedFrom:c.purchasedFrom||'', purchasedDate: c.purchasedDate||null, purchasedDate:c.purchasedDate||''};
   renderTab('cases');
 }
 function cancelEditCase() { state.editingCase=null; renderTab('cases'); }
@@ -2044,6 +2056,7 @@ function saveEditingCase() {
     if (wOz>0) c.newW = wOz*16;
     c.caseCost = parseFloat(state.editingCase.caseCost) || null;
     c.purchasedFrom = state.editingCase.purchasedFrom?.trim()||null;
+    c.purchasedDate = state.editingCase.purchasedDate||null;
   }
   state.editingCase = null;
   save(); renderTab(state.tab);
@@ -2199,7 +2212,7 @@ function updateShellStatus(id, newStatus) {
 function startEditShell(id) {
   const s = state.data.shells.find(x=>x.id===id);
   if (!s) return;
-  state.editingShell = {id:s.id, newW:String((s.newW/16).toFixed(4)), desc:s.desc, purchasedFrom:s.purchasedFrom||'', notes:s.notes||''};
+  state.editingShell = {id:s.id, newW:String((s.newW/16).toFixed(4)), desc:s.desc, purchasedFrom:s.purchasedFrom||'', purchasedDate: s.purchasedDate||null, purchasedDate:s.purchasedDate||'', notes:s.notes||''};
   renderTab('cases');
 }
 function shellEditKeydown(e) {
@@ -2225,6 +2238,7 @@ function saveEditingShell() {
     if (lbsVal>0) s.newW = lbsVal*16;
     if (state.editingShell.desc.trim()) s.desc = state.editingShell.desc.trim();
     s.purchasedFrom = state.editingShell.purchasedFrom?.trim()||null;
+    s.purchasedDate = state.editingShell.purchasedDate||null;
     s.notes = state.editingShell.notes?.trim()||null;
   }
   state.editingShell = null;
@@ -2483,7 +2497,7 @@ function printReport(direction) {
           <td>${s.desc}</td>
           <td>${CLASS_LABELS[c.cls]||c.cls||'—'}</td>
           <td>${c.mfg||'—'}</td>
-          <td style="color:#60a5fa">${c.purchasedFrom||'—'}</td>
+          <td style="color:#60a5fa">${pfCell(c.purchasedFrom, s.purchasedDate||c.purchasedDate)}</td>
           <td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td>
           <td>${c.productType||'Shell'}</td>
           <td style="text-align:right">${lbs(s.newW)}</td>
@@ -2498,7 +2512,7 @@ function printReport(direction) {
       }).join('') : '';
       // For open/partial cases, show assignment belongs on the shells, not the case header
       const caseShowCell = isOpenCase ? '—' : (showNames||'—');
-      return `<tr><td>${c.catalogNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${c.purchasedFrom||'—'}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right;font-weight:600">${lbs(c.newW)}</td><td style="text-align:right;font-weight:600">${c.remainingShells}/${c.totalShells}</td><td style="text-align:right;font-weight:700;color:#0f3460">${lbs(c.totalShells*c.newW)}</td><td><span class="badge-${st}">${(CASE_STATUS[st]||{label:st}).label}</span></td><td style="color:#1e40af;font-size:9px">${caseShowCell}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td><td style="color:#92400e;font-size:9px;font-style:italic">${c.notes||''}</td></tr>${shellSubRows}`;
+      return `<tr><td>${c.catalogNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom, c.purchasedDate)}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right;font-weight:600">${lbs(c.newW)}</td><td style="text-align:right;font-weight:600">${c.remainingShells}/${c.totalShells}</td><td style="text-align:right;font-weight:700;color:#0f3460">${lbs(c.totalShells*c.newW)}</td><td><span class="badge-${st}">${(CASE_STATUS[st]||{label:st}).label}</span></td><td style="color:#1e40af;font-size:9px">${caseShowCell}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td><td style="color:#92400e;font-size:9px;font-style:italic">${c.notes||''}</td></tr>${shellSubRows}`;
     }).join('');
 
     const singleRows = activeSingles.map(c=>{
@@ -2506,7 +2520,7 @@ function printReport(direction) {
       const sa = shellAssignments.filter(a=>a.shellId===s.id);
       const showName = [...new Set(sa.map(a=>{const sh=shows.find(x=>x.id===a.showId);return sh?sh.name:null;}).filter(Boolean))].join(', ');
       const checkin = c.createdAt?(()=>{const d=c.createdAt.slice(0,10);const[y,m,day]=d.split('-');return m+'/'+day+'/'+y;})():'—';
-      return `<tr><td>${s.shellNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${c.purchasedFrom||s.purchasedFrom||'—'}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right">${lbs(c.newW)}</td><td style="text-align:right">1/1</td><td style="text-align:right;font-weight:700">${lbs(c.newW)}</td><td><span class="badge-open">Available</span></td><td style="color:#1e40af;font-size:9px">${showName||'—'}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td></tr>`;
+      return `<tr><td>${s.shellNum}</td><td>${c.name}</td><td>${CLASS_LABELS[c.cls]||c.cls}</td><td>${c.mfg||'—'}</td><td style="color:#60a5fa">${pfCell(c.purchasedFrom||s.purchasedFrom, c.purchasedDate||s.purchasedDate)}</td><td style="color:#b45309;font-family:monospace">${c.exNum||'—'}</td><td>${c.productType||'Shell'}</td><td style="text-align:right">${lbs(c.newW)}</td><td style="text-align:right">1/1</td><td style="text-align:right;font-weight:700">${lbs(c.newW)}</td><td><span class="badge-open">Available</span></td><td style="color:#1e40af;font-size:9px">${showName||'—'}</td><td style="font-family:monospace;color:#16543a;font-weight:600">${checkin}</td><td>—</td></tr>`;
     }).join('');
 
     const tNEW = activeCases.reduce((s,c)=>s+c.totalShells*c.newW,0);
@@ -2549,14 +2563,14 @@ function printReport(direction) {
   ${activeCases.length ? `
   <h2>📦 Cases In Container</h2>
   <table>
-    <thead><tr><th>Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From</th><th>EX #</th><th>Type</th><th>NEW/unit (lbs)</th><th>Units rem/tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to Show</th><th>Check-in</th><th>Check-out</th><th>Notes</th></tr></thead>
+    <thead><tr><th>Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From / Date</th><th>EX #</th><th>Type</th><th>NEW/unit (lbs)</th><th>Units rem/tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to Show</th><th>Check-in</th><th>Check-out</th><th>Notes</th></tr></thead>
     <tbody>${caseRows}</tbody>
     <tfoot><tr><td colspan="7">TOTALS</td><td>${tRem}/${tTot}</td><td>${lbs(tNEW)} lbs</td><td colspan="4"></td></tr></tfoot>
   </table>` : '<p style="color:#555;margin:20px 0">No cases currently in container.</p>'}
   ${activeSingles.length ? `
   <h2 style="background:linear-gradient(90deg,#5b21b6,#7c3aed)">🔹 Individual Shells (Single Units)</h2>
   <table>
-    <thead><tr><th>Shell #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From</th><th>EX #</th><th>Type</th><th>NEW (lbs)</th><th>Rem/Tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to Show</th><th>Check-in</th><th>Check-out</th></tr></thead>
+    <thead><tr><th>Shell #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>Purchased From / Date</th><th>EX #</th><th>Type</th><th>NEW (lbs)</th><th>Rem/Tot</th><th>Total NEW (lbs)</th><th>Status</th><th>Assigned to Show</th><th>Check-in</th><th>Check-out</th></tr></thead>
     <tbody>${singleRows}</tbody>
     <tfoot><tr><td colspan="7">TOTALS</td><td>${activeSingles.length}/${activeSingles.length}</td><td>${lbs(sNEW)} lbs</td><td colspan="4"></td></tr></tfoot>
   </table>` : ''}
@@ -2593,7 +2607,7 @@ function printReport(direction) {
       const cls       = e.cls     || srcCase?.cls     || srcShell?.cls     || '';
       const mfg       = e.mfg     || srcCase?.mfg     || srcShell?.mfg     || '—';
       const exNum     = e.exNum   || srcCase?.exNum   || srcShell?.exNum   || '—';
-      const purchased = e.purchasedFrom || (isCase ? srcCase?.purchasedFrom : srcShell?.purchasedFrom) || '—';
+      const purchased = pfCell(e.purchasedFrom || (isCase ? srcCase?.purchasedFrom : srcShell?.purchasedFrom) || '', e.purchasedDate || (isCase ? srcCase?.purchasedDate : (srcShell?.purchasedDate || srcCase?.purchasedDate)));
       const srcNotes = isCase ? srcCase?.notes : srcShell?.notes;
       const notesRow = srcNotes ? `<tr style="background:#fffbeb"><td colspan="11" style="padding:3px 10px 4px 20px;font-size:8.5px;color:#92400e;font-style:italic;border-bottom:1px solid #fde68a"><span style="font-weight:700;font-style:normal;color:#b45309">Notes: </span>${srcNotes}</td></tr>` : '';
       return `<tr>
@@ -2641,7 +2655,7 @@ function printReport(direction) {
   </div>
   <h2>🚀 Items Removed from Container</h2>
   <table>
-    <thead><tr><th>ID / Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>EX #</th><th>NEW (lbs)</th><th>Check-in Date</th><th>Check-out Date</th><th>Show / Used On</th><th>How Marked</th><th>Purchased From</th><th>Notes</th></tr></thead>
+    <thead><tr><th>ID / Catalog #</th><th>Description</th><th>Class</th><th>Manufacturer</th><th>EX #</th><th>NEW (lbs)</th><th>Check-in Date</th><th>Check-out Date</th><th>Show / Used On</th><th>How Marked</th><th>Purchased From / Date</th><th>Notes</th></tr></thead>
     <tbody>${outRows}</tbody>
     <tfoot><tr><td colspan="5">TOTALS — ${log.length} item${log.length!==1?'s':''}</td><td>${lbs(tNEWout)} lbs</td><td colspan="6"></td></tr></tfoot>
   </table>
@@ -3043,7 +3057,7 @@ function renderAddShellTab() {
   const cases = state.data.cases;
   const sf = state.addShellForm || (state.addShellForm = {
     caseId: cases.length ? String(cases[0].id) : '',
-    desc: '', newW: '', notes: '', purchasedFrom: '', checkinDate: new Date().toISOString().slice(0,16)
+    desc: '', newW: '', notes: '', purchasedFrom: '', purchasedDate: '', checkinDate: new Date().toISOString().slice(0,16)
   });
 
   // If no cases, show a prompt
@@ -3088,6 +3102,10 @@ function renderAddShellTab() {
         <div class="fld">
           <label>Purchased from</label>
           <input placeholder="e.g. Casabella Pyro" value="${esc(sf.purchasedFrom||'')}" oninput="state.addShellForm.purchasedFrom=this.value">
+        </div>
+        <div class="fld">
+          <label>Purchased date</label>
+          <input type="date" value="${esc(sf.purchasedDate||'')}" oninput="state.addShellForm.purchasedDate=this.value">
         </div>
       </div>
 
@@ -3153,6 +3171,7 @@ function addStandaloneShell() {
     newW: newWOz,
     notes: sf.notes?.trim()||'',
     purchasedFrom: sf.purchasedFrom?.trim()||null,
+    purchasedDate: sf.purchasedDate||null,
     status: 'intact',
     addedAt: checkinTs,
   };
@@ -3168,7 +3187,8 @@ function addStandaloneShell() {
   state.addShellForm = {
     caseId: String(caseId),
     desc: '', newW: sf.newW, notes: '',
-    purchasedFrom: sf.purchasedFrom||'',
+    purchasedFrom: sf.purchasedFrom||'', purchasedDate: sf.purchasedDate||null,
+    purchasedDate: sf.purchasedDate||'',
     checkinDate: sf.checkinDate,
     _lastAdded: lastAdded
   };
@@ -4158,7 +4178,7 @@ function exportLog(direction) {
     const checkedOutCatalogs = new Set((removalLog||[]).filter(e=>e.type==='case').map(e=>e.catalogNum));
     const checkedOutShellNums = new Set((removalLog||[]).filter(e=>e.type==='shell').map(e=>e.shellNum));
 
-    const header = ['Type','ID / Catalog #','Description','Manufacturer','ATF Class','EX #','Shell Size','NEW (lbs)','Status','Assigned to Show','Check-in Date','Purchased From','Notes','Container','Licensee'];
+    const header = ['Type','ID / Catalog #','Description','Manufacturer','ATF Class','EX #','Shell Size','NEW (lbs)','Status','Assigned to Show','Check-in Date','Purchased From','Purchased Date','Notes','Container','Licensee'];
 
     const rows = [];
 
@@ -4172,6 +4192,7 @@ function exportLog(direction) {
         c.status, showName,
         c.createdAt ? new Date(c.createdAt).toLocaleDateString() : '',
         c.purchasedFrom||'',
+        c.purchasedDate ? fmtDateUS(c.purchasedDate) : '',
         c.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4189,6 +4210,7 @@ function exportLog(direction) {
         s.status, showName,
         c.createdAt ? new Date(c.createdAt).toLocaleDateString() : '',
         c.purchasedFrom||s.purchasedFrom||'',
+        (c.purchasedDate||s.purchasedDate) ? fmtDateUS(c.purchasedDate||s.purchasedDate) : '',
         c.notes||s.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4206,6 +4228,7 @@ function exportLog(direction) {
         s.status, showName,
         s.addedAt ? new Date(s.addedAt).toLocaleDateString() : '',
         s.purchasedFrom||pc.purchasedFrom||'',
+        (s.purchasedDate||pc.purchasedDate) ? fmtDateUS(s.purchasedDate||pc.purchasedDate) : '',
         s.notes||'',
         state.container||'', state.licensee||''
       ]);
@@ -4219,13 +4242,13 @@ function exportLog(direction) {
       header,
       ...rows
     ]);
-    ws['!cols'] = [10,14,30,14,10,10,8,10,10,20,14,18,25,16,20].map(w=>({wch:w}));
+    ws['!cols'] = [10,14,30,14,10,10,8,10,10,20,14,18,12,25,16,20].map(w=>({wch:w}));
     XLSX.utils.book_append_sheet(wb, ws, 'In Stock');
     XLSX.writeFile(wb, `in_stock_log_${date}.xlsx`);
 
   } else {
     // Items that were checked in and have been checked out
-    const header = ['Type','ID / Catalog #','Description','Manufacturer','ATF Class','EX #','Shell Size','NEW (lbs)','Check-in Date','Check-out Date','Show(s) Used On','Auto-marked','Purchased From','Notes','Container','Licensee'];
+    const header = ['Type','ID / Catalog #','Description','Manufacturer','ATF Class','EX #','Shell Size','NEW (lbs)','Check-in Date','Check-out Date','Show(s) Used On','Auto-marked','Purchased From','Purchased Date','Notes','Container','Licensee'];
 
     const rows = (removalLog||[]).map(e => {
       const srcCase  = e.type==='case'  ? cases.find(c=>c.catalogNum===e.catalogNum) : null;
@@ -4233,6 +4256,7 @@ function exportLog(direction) {
       const checkinDate   = srcCase?.createdAt || srcShell?.addedAt || e.checkinDate || '';
       const showUsed      = e.shows && e.shows.length ? e.shows.join(', ') : (e.usedOnShow||'');
       const purchasedFrom = e.purchasedFrom || srcCase?.purchasedFrom || srcShell?.purchasedFrom || '';
+      const purchasedDateRaw = e.purchasedDate || srcShell?.purchasedDate || srcCase?.purchasedDate || '';
       const eMfg          = e.mfg   || srcCase?.mfg   || srcShell?.mfg   || '';
       const eCls          = e.cls   || srcCase?.cls   || srcShell?.cls   || '';
       const eExNum        = e.exNum || srcCase?.exNum || srcShell?.exNum || '';
@@ -4250,6 +4274,7 @@ function exportLog(direction) {
         showUsed||'',
         e.autoMarked ? 'Yes' : 'No',
         purchasedFrom,
+        purchasedDateRaw ? fmtDateUS(purchasedDateRaw) : '',
         (e.type==='case' ? srcCase?.notes : srcShell?.notes)||'',
         state.container||'', state.licensee||''
       ];
@@ -4263,7 +4288,7 @@ function exportLog(direction) {
       header,
       ...rows
     ]);
-    ws['!cols'] = [10,14,30,14,10,10,8,10,14,14,20,10,18,25,16,20].map(w=>({wch:w}));
+    ws['!cols'] = [10,14,30,14,10,10,8,10,14,14,20,10,18,12,25,16,20].map(w=>({wch:w}));
     XLSX.utils.book_append_sheet(wb, ws, 'Checked Out');
     XLSX.writeFile(wb, `checked_out_log_${date}.xlsx`);
   }
