@@ -635,6 +635,66 @@ function autoMarkUsedByShowDate() {
     changed = true;
   });
 
+  // ── Reconcile pass: any case whose count hit 0 (Empty) but is still listed ──
+  // Happens when the case counter reached 0 while some shell records were never marked used.
+  state.data.cases.forEach(c => {
+    if (c.status === 'used') return;
+    const cShells = state.data.shells.filter(s=>s.caseId===c.id);
+    const unusedShells = cShells.filter(s=>s.status!=='used');
+    const emptyCounter = (c.remainingShells||0) === 0 && (c.totalShells||0) > 0;
+    if (!emptyCounter) return;
+    if (!state.data.removalLog) state.data.removalLog = [];
+    const useDate = c.usedAt || new Date().toISOString();
+    if (c.isSingle) {
+      // Single unit: its shell is the item — make sure the shell is used and logged
+      unusedShells.forEach(s=>{
+        s.status='used'; s.usedAt = s.usedAt||useDate; s.autoMarked=true;
+        if (!state.data.removalLog.some(e=>e.markedUsed && e.shellNum===s.shellNum)) {
+          state.data.removalLog.push({
+            id: Date.now()+Math.random(), type:'shell', removedAt:s.usedAt,
+            parentCatalog:c.catalogNum, parentName:c.name, shellNum:s.shellNum, desc:s.desc, newW:s.newW,
+            cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'',
+            checkinDate:s.addedAt||null, status:'used', shows:[], removedWithCase:false, markedUsed:true, autoMarked:true,
+          });
+        }
+      });
+      c.status = 'used'; c.usedAt = c.usedAt||useDate;
+      changed = true;
+      return;
+    }
+    // Real case: count says empty, so close out any shells still showing as unused
+    unusedShells.forEach(s=>{
+      const sIds = (state.data.shellAssignments||[]).filter(a=>a.shellId===s.id).map(a=>a.showId);
+      const names = [...new Set(sIds.map(id=>{const sh=state.shows.find(x=>x.id===id);return sh?sh.name:null;}).filter(Boolean))];
+      s.status='used'; s.usedAt = s.usedAt||useDate; s.autoMarked=true;
+      if (names.length && !s.usedOnShow) s.usedOnShow = names[0];
+      if (!state.data.removalLog.some(e=>e.markedUsed && e.shellNum===s.shellNum)) {
+        state.data.removalLog.push({
+          id: Date.now()+Math.random(), type:'shell', removedAt:s.usedAt,
+          parentCatalog:c.catalogNum, parentName:c.name, shellNum:s.shellNum, desc:s.desc, newW:s.newW,
+          cls:c.cls, mfg:c.mfg||'', exNum:c.exNum||'', purchasedFrom:s.purchasedFrom||c.purchasedFrom||'',
+          checkinDate:s.addedAt||null, status:'used', shows:names, removedWithCase:false, markedUsed:true, autoMarked:true,
+        });
+      }
+    });
+    if (cShells.length) {
+      checkCaseAllShellsUsed(c.id);   // logs the case and sets status 'used'
+    } else {
+      // No shell records at all — close out the case itself
+      c.status='used'; c.usedAt = c.usedAt||useDate;
+      if (!state.data.removalLog.some(e=>e.markedUsed && e.type==='case' && e.catalogNum===c.catalogNum)) {
+        const names = [...new Set(state.data.assignments.filter(x=>x.caseId===c.id).map(x=>{const sh=state.shows.find(y=>y.id===x.showId);return sh?sh.name:null;}).filter(Boolean))];
+        state.data.removalLog.push({
+          id: Date.now()+Math.random(), type:'case', removedAt:c.usedAt,
+          catalogNum:c.catalogNum, name:c.name, mfg:c.mfg||'', cls:c.cls, exNum:c.exNum||'', purchasedFrom:c.purchasedFrom||'',
+          newW:c.newW, totalShells:c.totalShells, remainingShells:0, checkinDate:c.createdAt||c.addedAt||null,
+          shows:names, markedUsed:true, autoMarked:true, parentCatalog:c.catalogNum,
+        });
+      }
+    }
+    changed = true;
+  });
+
   if (changed) save();
 }
 
